@@ -1,0 +1,558 @@
+#include <Wire.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_SSD1306.h>
+
+// =====================================
+// OLED CONFIGURATION
+// =====================================
+
+#define SCREEN_WIDTH 128
+#define SCREEN_HEIGHT 64
+
+Adafruit_SSD1306 display(
+  SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, -1
+);
+
+
+// =====================================
+// TWO ULTRASONIC SENSORS
+// =====================================
+
+const int trigPins[2] = {13, 14};
+const int echoPins[2] = {34, 35};
+
+
+// =====================================
+// TRAFFIC LED CONFIGURATION
+// =====================================
+
+const int redPins[2]    = {4, 18};
+const int yellowPins[2] = {16, 19};
+const int greenPins[2]  = {17, 23};
+
+
+// =====================================
+// TRAFFIC SETTINGS
+// =====================================
+
+int occupancy[2] = {0, 0};
+
+const int VEHICLE_DISTANCE = 35;
+
+
+// =====================================
+// ADVERTISEMENT SETTINGS
+// =====================================
+
+unsigned long lastAdTime = 0;
+unsigned long adStartTime = 0;
+
+bool adActive = false;
+
+const unsigned long AD_INTERVAL = 10000;
+const unsigned long AD_DURATION = 2000;
+
+
+// =====================================
+// SCROLLING HEADER SETTINGS
+// =====================================
+
+int scrollPosition = 128;
+
+unsigned long lastScrollTime = 0;
+
+
+// =====================================
+// 1. STARTUP LOGO
+// =====================================
+
+void startupLogo() {
+
+  display.clearDisplay();
+  display.setTextColor(SSD1306_WHITE);
+
+  // TEAM LOGO
+  display.setTextSize(3);
+  display.setCursor(37, 5);
+  display.println("HI");
+
+  display.setTextSize(1);
+  display.setCursor(13, 35);
+  display.println("HACK IMPOSTERS");
+
+  display.drawLine(10, 47, 118, 47,
+                   SSD1306_WHITE);
+
+  display.setCursor(19, 53);
+  display.println("TEAM PRESENTS");
+
+  display.display();
+
+  delay(3000);
+
+
+  // PROJECT INTRODUCTION
+  display.clearDisplay();
+
+  display.setTextSize(1);
+  display.setCursor(10, 8);
+  display.println("HACK IMPOSTERS");
+
+  display.drawLine(0, 20, 127, 20,
+                   SSD1306_WHITE);
+
+  display.setTextSize(2);
+
+  display.setCursor(5, 27);
+  display.println("SMART");
+
+  display.setCursor(5, 45);
+  display.println("TRAFFIC");
+
+  display.display();
+
+  delay(2000);
+
+
+  // SYSTEM READY
+  display.clearDisplay();
+
+  display.setTextSize(2);
+
+  display.setCursor(16, 12);
+  display.println("SYSTEM");
+
+  display.setCursor(16, 32);
+  display.println("READY!");
+
+  display.display();
+
+  delay(1500);
+}
+
+
+// =====================================
+// 2. ULTRASONIC DISTANCE MEASUREMENT
+// =====================================
+
+float getDistance(int lane) {
+
+  digitalWrite(trigPins[lane], LOW);
+  delayMicroseconds(3);
+
+  digitalWrite(trigPins[lane], HIGH);
+  delayMicroseconds(10);
+
+  digitalWrite(trigPins[lane], LOW);
+
+  long duration = pulseIn(
+    echoPins[lane], HIGH, 25000
+  );
+
+  if (duration == 0) return 999;
+
+  return duration * 0.0343 / 2.0;
+}
+
+
+// =====================================
+// 3. TRAFFIC DETECTION
+// =====================================
+
+void readTraffic() {
+
+  for (int lane = 0; lane < 2; lane++) {
+
+    int detected = 0;
+
+    for (int i = 0; i < 8; i++) {
+
+      float distance = getDistance(lane);
+
+      if (distance > 2 &&
+          distance < VEHICLE_DISTANCE) {
+
+        detected++;
+      }
+
+      delay(40);
+    }
+
+    occupancy[lane] = detected * 100 / 8;
+  }
+}
+
+
+// =====================================
+// 4. TRAFFIC STATUS
+// =====================================
+
+String trafficStatus(int value) {
+
+  if (value >= 75) return "HIGH";
+
+  if (value >= 35) return "MEDIUM";
+
+  return "LOW";
+}
+
+
+// =====================================
+// 5. HACK IMPOSTERS ADVERTISEMENT
+// =====================================
+
+void showAdvertisement() {
+
+  display.clearDisplay();
+
+  display.setTextColor(SSD1306_WHITE);
+
+  // TEAM NAME
+  display.setTextSize(2);
+  display.setCursor(34, 7);
+  display.println("HACK");
+
+  display.setTextSize(1);
+  display.setCursor(37, 29);
+  display.println("IMPOSTERS");
+
+  display.drawLine(10, 42, 118, 42,
+                   SSD1306_WHITE);
+
+  display.setCursor(10, 50);
+  display.println("SMART TRAFFIC TEAM");
+
+  display.display();
+}
+
+
+// =====================================
+// 6. MAIN TRAFFIC SCREEN
+// =====================================
+
+void showMainScreen(int activeLane,
+                    int secondsLeft,
+                    const char* phase) {
+
+  unsigned long now = millis();
+
+  display.clearDisplay();
+
+  display.setTextColor(SSD1306_WHITE);
+
+  // SCROLLING PROJECT TITLE
+  display.setTextSize(1);
+
+  if (now - lastScrollTime >= 50) {
+
+    scrollPosition--;
+
+    if (scrollPosition < -120) {
+      scrollPosition = 128;
+    }
+
+    lastScrollTime = now;
+  }
+
+  display.setCursor(scrollPosition, 1);
+  display.print("SMART TRAFFIC SYSTEM");
+
+  display.drawLine(0, 10, 127, 10,
+                   SSD1306_WHITE);
+
+
+  // LANE 1 TRAFFIC
+  display.setCursor(0, 14);
+
+  display.print("LANE 1: ");
+  display.print(trafficStatus(occupancy[0]));
+  display.print(" ");
+  display.print(occupancy[0]);
+  display.println("%");
+
+
+  // LANE 2 TRAFFIC
+  display.setCursor(0, 25);
+
+  display.print("LANE 2: ");
+  display.print(trafficStatus(occupancy[1]));
+  display.print(" ");
+  display.print(occupancy[1]);
+  display.println("%");
+
+
+  display.drawLine(0, 37, 127, 37,
+                   SSD1306_WHITE);
+
+
+  // ACTIVE SIGNAL
+  display.setCursor(0, 41);
+
+  display.print("NOW: LANE ");
+  display.print(activeLane + 1);
+  display.print(" ");
+  display.println(phase);
+
+
+  // COUNTDOWN TIMER
+  display.setCursor(0, 54);
+
+  display.print("TIME LEFT: ");
+  display.print(secondsLeft);
+  display.print(" SEC");
+
+  display.display();
+}
+
+
+// =====================================
+// 7. DISPLAY CONTROLLER
+// =====================================
+
+void updateDisplay(int activeLane,
+                   int secondsLeft,
+                   const char* phase) {
+
+  unsigned long now = millis();
+
+  // START ADVERTISEMENT EVERY 10 SECONDS
+  if (!adActive &&
+      now - lastAdTime >= AD_INTERVAL) {
+
+    adActive = true;
+
+    adStartTime = now;
+
+    lastAdTime = now;
+  }
+
+  // SHOW TEAM ADVERTISEMENT
+  if (adActive) {
+
+    if (now - adStartTime < AD_DURATION) {
+
+      showAdvertisement();
+
+      return;
+    }
+
+    adActive = false;
+  }
+
+  // RETURN TO MAIN TRAFFIC SCREEN
+  showMainScreen(activeLane,
+                 secondsLeft,
+                 phase);
+}
+
+
+// =====================================
+// 8. DISPLAY REFRESH WITHOUT
+//    STOPPING THE COUNTDOWN
+// =====================================
+
+void runDisplayFor(unsigned long duration,
+                   int lane,
+                   int secondsLeft,
+                   const char* phase) {
+
+  unsigned long startTime = millis();
+
+  while (millis() - startTime < duration) {
+
+    updateDisplay(lane, secondsLeft, phase);
+
+    delay(50);
+  }
+}
+
+
+// =====================================
+// 9. TRAFFIC LIGHT CONTROL
+// =====================================
+
+void allRed() {
+
+  for (int i = 0; i < 2; i++) {
+
+    digitalWrite(redPins[i], HIGH);
+    digitalWrite(yellowPins[i], LOW);
+    digitalWrite(greenPins[i], LOW);
+  }
+}
+
+
+void setSignal(int lane, int signal) {
+
+  // 0 = RED
+  // 1 = YELLOW
+  // 2 = GREEN
+
+  allRed();
+
+  if (signal == 0) {
+
+    digitalWrite(redPins[lane], HIGH);
+  }
+
+  else if (signal == 1) {
+
+    digitalWrite(redPins[lane], LOW);
+    digitalWrite(yellowPins[lane], HIGH);
+  }
+
+  else {
+
+    digitalWrite(redPins[lane], LOW);
+    digitalWrite(greenPins[lane], HIGH);
+  }
+}
+
+
+// =====================================
+// 10. DYNAMIC GREEN LIGHT TIMING
+// =====================================
+
+int greenTime(int lane) {
+
+  // Minimum: 5 seconds
+  // Maximum: 15 seconds
+
+  return 5 + (occupancy[lane] * 10 / 100);
+}
+
+
+// =====================================
+// 11. RUN INDIVIDUAL LANE
+// =====================================
+
+void runLane(int lane) {
+
+  int duration = greenTime(lane);
+
+  Serial.print("LANE ");
+  Serial.print(lane + 1);
+
+  Serial.print(" GREEN TIME: ");
+  Serial.println(duration);
+
+
+  // GREEN LIGHT
+  setSignal(lane, 2);
+
+  for (int t = duration; t > 0; t--) {
+
+    runDisplayFor(1000, lane, t, "GO");
+  }
+
+
+  // YELLOW LIGHT
+  setSignal(lane, 1);
+
+  for (int t = 2; t > 0; t--) {
+
+    runDisplayFor(1000, lane, t, "WAIT");
+  }
+
+
+  // BOTH LANES RED
+  allRed();
+
+  runDisplayFor(1000, lane, 0, "STOP");
+}
+
+
+// =====================================
+// 12. SETUP
+// =====================================
+
+void setup() {
+
+  Serial.begin(115200);
+
+  // OLED INITIALIZATION
+  Wire.begin(21, 22);
+
+  Wire.setClock(400000);
+
+  if (!display.begin(
+    SSD1306_SWITCHCAPVCC, 0x3C)) {
+
+    Serial.println("OLED NOT FOUND!");
+
+    while (true) delay(100);
+  }
+
+  // DISABLE TEXT WRAPPING
+  display.setTextWrap(false);
+
+
+  // CONFIGURE TWO LANES
+  for (int i = 0; i < 2; i++) {
+
+    pinMode(trigPins[i], OUTPUT);
+    pinMode(echoPins[i], INPUT);
+
+    pinMode(redPins[i], OUTPUT);
+    pinMode(yellowPins[i], OUTPUT);
+    pinMode(greenPins[i], OUTPUT);
+  }
+
+
+  // INITIAL TRAFFIC SIGNAL
+  allRed();
+
+
+  // STARTUP ANIMATION
+  startupLogo();
+
+
+  // START ADVERTISEMENT TIMER
+  lastAdTime = millis();
+
+  Serial.println("======================");
+  Serial.println("HACK IMPOSTERS");
+  Serial.println("SMART TRAFFIC SYSTEM");
+  Serial.println("SYSTEM STARTED!");
+  Serial.println("======================");
+}
+
+
+// =====================================
+// 13. MAIN LOOP
+// =====================================
+
+void loop() {
+
+  // DETECT TRAFFIC
+  readTraffic();
+
+
+  // SERIAL MONITOR DATA
+  Serial.println("----------------------");
+
+  Serial.println("TRAFFIC DATA");
+
+  Serial.print("LANE 1: ");
+  Serial.print(occupancy[0]);
+  Serial.println("%");
+
+  Serial.print("LANE 2: ");
+  Serial.print(occupancy[1]);
+  Serial.println("%");
+
+
+  // SELECT BUSIEST LANE FIRST
+  int firstLane =
+    (occupancy[0] >= occupancy[1]) ? 0 : 1;
+
+  int secondLane = 1 - firstLane;
+
+
+  // RUN HIGHER TRAFFIC LANE
+  runLane(firstLane);
+
+
+  // RUN SECOND LANE
+  runLane(secondLane);
+}
