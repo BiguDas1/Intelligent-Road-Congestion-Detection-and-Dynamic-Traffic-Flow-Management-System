@@ -1,0 +1,433 @@
+#include <Wire.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_SSD1306.h>
+
+// =====================================
+// OLED CONFIGURATION
+// =====================================
+
+#define SCREEN_WIDTH 128
+#define SCREEN_HEIGHT 64
+
+Adafruit_SSD1306 display(
+  SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, -1
+);
+
+// =====================================
+// TWO ULTRASONIC SENSORS
+// =====================================
+
+const int trigPins[2] = {13, 14};
+const int echoPins[2] = {34, 35};
+
+float distanceCm[2] = {0, 0};
+int occupancy[2] = {0, 0};
+
+const int VEHICLE_DISTANCE = 35;
+
+// =====================================
+// TRAFFIC LED CONFIGURATION
+// =====================================
+
+const int redPins[2]    = {4, 18};
+const int yellowPins[2] = {16, 19};
+const int greenPins[2]  = {17, 23};
+
+// =====================================
+// TRAFFIC TIMING
+// =====================================
+
+const unsigned long MIN_GREEN_TIME = 5000;
+const unsigned long MAX_GREEN_TIME = 10000;
+const unsigned long YELLOW_TIME = 5000;
+const unsigned long ALL_RED_TIME = 500;
+
+const unsigned long SENSOR_INTERVAL = 150;
+const unsigned long DISPLAY_INTERVAL = 200;
+
+// =====================================
+// TRAFFIC STATES
+// =====================================
+
+enum TrafficState {
+  GREEN_PHASE,
+  YELLOW_PHASE,
+  ALL_RED_PHASE
+};
+
+TrafficState trafficState = GREEN_PHASE;
+
+int currentLane = 0;
+
+unsigned long stateStartTime = 0;
+unsigned long lastSensorTime = 0;
+unsigned long lastDisplayTime = 0;
+
+// =====================================
+// ADVERTISEMENT SETTINGS
+// =====================================
+
+unsigned long lastAdTime = 0;
+unsigned long adStartTime = 0;
+
+bool adActive = false;
+
+const unsigned long AD_INTERVAL = 10000;
+const unsigned long AD_DURATION = 3000;
+
+// =====================================
+// SCROLLING HEADER SETTINGS
+// =====================================
+
+int scrollPosition = SCREEN_WIDTH;
+
+const char headerText[] =
+  "INTELLIGENT TRAFFIC MANAGEMENT SYSTEM";
+
+unsigned long lastScrollTime = 0;
+
+// =====================================
+// SENSOR FUNCTION
+// =====================================
+
+float getDistance(int sensor) {
+
+  digitalWrite(trigPins[sensor], LOW);
+  delayMicroseconds(2);
+
+  digitalWrite(trigPins[sensor], HIGH);
+  delayMicroseconds(10);
+
+  digitalWrite(trigPins[sensor], LOW);
+
+  unsigned long duration =
+    pulseIn(echoPins[sensor], HIGH, 25000);
+
+  if (duration == 0) {
+    return 400;
+  }
+
+  return duration * 0.0343 / 2;
+}
+
+// =====================================
+// READ BOTH SENSORS
+// =====================================
+
+void readSensors() {
+
+  for (int i = 0; i < 2; i++) {
+
+    distanceCm[i] = getDistance(i);
+
+    if (distanceCm[i] <= VEHICLE_DISTANCE) {
+      occupancy[i] = 1;
+    }
+    else {
+      occupancy[i] = 0;
+    }
+  }
+}
+
+// =====================================
+// TRAFFIC LIGHT CONTROL
+// =====================================
+
+void updateLights() {
+
+  // Both lanes RED initially
+  for (int i = 0; i < 2; i++) {
+
+    digitalWrite(redPins[i], HIGH);
+    digitalWrite(yellowPins[i], LOW);
+    digitalWrite(greenPins[i], LOW);
+  }
+
+  if (trafficState == GREEN_PHASE) {
+
+    digitalWrite(redPins[currentLane], LOW);
+    digitalWrite(greenPins[currentLane], HIGH);
+  }
+
+  else if (trafficState == YELLOW_PHASE) {
+
+    digitalWrite(redPins[currentLane], LOW);
+    digitalWrite(yellowPins[currentLane], HIGH);
+  }
+}
+
+// =====================================
+// TRAFFIC MANAGEMENT LOGIC
+// =====================================
+
+void trafficControl() {
+
+  unsigned long currentTime = millis();
+
+  unsigned long elapsed =
+    currentTime - stateStartTime;
+
+  int otherLane = 1 - currentLane;
+
+  switch (trafficState) {
+
+    // -----------------------------
+    // GREEN SIGNAL
+    // -----------------------------
+
+    case GREEN_PHASE:
+
+      if (elapsed >= MIN_GREEN_TIME) {
+
+        // Give priority to waiting traffic
+        // or switch after maximum green time
+
+        if ((occupancy[otherLane] &&
+             !occupancy[currentLane]) ||
+             elapsed >= MAX_GREEN_TIME) {
+
+          trafficState = YELLOW_PHASE;
+          stateStartTime = currentTime;
+          updateLights();
+        }
+      }
+
+      break;
+
+    // -----------------------------
+    // YELLOW SIGNAL
+    // -----------------------------
+
+    case YELLOW_PHASE:
+
+      if (elapsed >= YELLOW_TIME) {
+
+        trafficState = ALL_RED_PHASE;
+        stateStartTime = currentTime;
+        updateLights();
+      }
+
+      break;
+
+    // -----------------------------
+    // ALL RED SAFETY TIME
+    // -----------------------------
+
+    case ALL_RED_PHASE:
+
+      if (elapsed >= ALL_RED_TIME) {
+
+        currentLane = 1 - currentLane;
+
+        trafficState = GREEN_PHASE;
+        stateStartTime = currentTime;
+
+        updateLights();
+      }
+
+      break;
+  }
+}
+
+// =====================================
+// OLED DISPLAY
+// =====================================
+
+void updateOLED() {
+
+  unsigned long currentTime = millis();
+
+  display.clearDisplay();
+
+  // Scrolling header
+  display.setTextSize(1);
+  display.setTextColor(SSD1306_WHITE);
+
+  display.setCursor(scrollPosition, 0);
+  display.print(headerText);
+
+  if (currentTime - lastScrollTime >= 100) {
+
+    scrollPosition--;
+
+    if (scrollPosition < -230) {
+      scrollPosition = SCREEN_WIDTH;
+    }
+
+    lastScrollTime = currentTime;
+  }
+
+  display.drawLine(0, 12, 127, 12, SSD1306_WHITE);
+
+  // Advertisement
+  if (adActive) {
+
+    display.setCursor(0, 18);
+    display.println("SPECIAL MESSAGE");
+
+    display.setCursor(0, 32);
+    display.println("DRIVE SAFELY!");
+
+    display.setCursor(0, 46);
+    display.println("FOLLOW TRAFFIC RULES");
+
+  }
+
+  else {
+
+    display.setCursor(0, 16);
+    display.println("TRAFFIC MONITOR");
+
+    display.setCursor(0, 29);
+    display.print("Lane 1: ");
+
+    display.print(distanceCm[0], 0);
+    display.print(" cm ");
+
+    display.println(occupancy[0] ? "VEHICLE" : "EMPTY");
+
+    display.setCursor(0, 41);
+    display.print("Lane 2: ");
+
+    display.print(distanceCm[1], 0);
+    display.print(" cm ");
+
+    display.println(occupancy[1] ? "VEHICLE" : "EMPTY");
+
+    display.setCursor(0, 54);
+
+    if (trafficState == GREEN_PHASE) {
+      display.print("GREEN: LANE ");
+      display.print(currentLane + 1);
+    }
+
+    else if (trafficState == YELLOW_PHASE) {
+      display.print("YELLOW: LANE ");
+      display.print(currentLane + 1);
+    }
+
+    else {
+      display.print("ALL RED - WAIT");
+    }
+  }
+
+  display.display();
+}
+
+// =====================================
+// ADVERTISEMENT CONTROL
+// =====================================
+
+void advertisementControl() {
+
+  unsigned long currentTime = millis();
+
+  if (!adActive &&
+      currentTime - lastAdTime >= AD_INTERVAL) {
+
+    adActive = true;
+    adStartTime = currentTime;
+  }
+
+  if (adActive &&
+      currentTime - adStartTime >= AD_DURATION) {
+
+    adActive = false;
+    lastAdTime = currentTime;
+  }
+}
+
+// =====================================
+// SETUP
+// =====================================
+
+void setup() {
+
+  Serial.begin(115200);
+
+  // Sensor pins
+  for (int i = 0; i < 2; i++) {
+
+    pinMode(trigPins[i], OUTPUT);
+    pinMode(echoPins[i], INPUT);
+  }
+
+  // LED pins
+  for (int i = 0; i < 2; i++) {
+
+    pinMode(redPins[i], OUTPUT);
+    pinMode(yellowPins[i], OUTPUT);
+    pinMode(greenPins[i], OUTPUT);
+  }
+
+  // OLED initialization
+  if (!display.begin(
+        SSD1306_SWITCHCAPVCC, 0x3C)) {
+
+    Serial.println("OLED NOT FOUND");
+
+    while (true) {
+      delay(100);
+    }
+  }
+
+  display.clearDisplay();
+  display.setTextSize(1);
+  display.setTextColor(SSD1306_WHITE);
+
+  display.setCursor(15, 20);
+  display.println("INTELLIGENT");
+
+  display.setCursor(15, 35);
+  display.println("TRAFFIC SYSTEM");
+
+  display.display();
+
+  // Start with Lane 1 GREEN
+  currentLane = 0;
+
+  trafficState = GREEN_PHASE;
+  stateStartTime = millis();
+
+  updateLights();
+}
+
+// =====================================
+// MAIN LOOP
+// =====================================
+
+void loop() {
+
+  unsigned long currentTime = millis();
+
+  // Read sensors continuously
+  if (currentTime - lastSensorTime >=
+      SENSOR_INTERVAL) {
+
+    readSensors();
+    lastSensorTime = currentTime;
+  }
+
+  // Control traffic signals
+  trafficControl();
+
+  // Advertisement control
+  advertisementControl();
+
+  // Update OLED
+  if (currentTime - lastDisplayTime >=
+      DISPLAY_INTERVAL) {
+
+    updateOLED();
+    lastDisplayTime = currentTime;
+  }
+
+  // Serial monitor information
+  Serial.print("Lane 1: ");
+  Serial.print(distanceCm[0]);
+
+  Serial.print(" cm | Lane 2: ");
+  Serial.print(distanceCm[1]);
+
+  Serial.println(" cm");
+}
